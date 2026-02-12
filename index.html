@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Dial Counter</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0f14; color: #e9eef5; }
+    .card { width: min(520px, 92vw); padding: 22px; border: 1px solid rgba(255,255,255,.12); border-radius: 18px; background: rgba(255,255,255,.04); }
+    .row { display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
+    button {
+      border: 1px solid rgba(255,255,255,.18);
+      background: rgba(255,255,255,.06);
+      color: #e9eef5;
+      padding: 10px 14px;
+      border-radius: 12px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button:hover { background: rgba(255,255,255,.10); }
+    button:active { transform: translateY(1px); }
+    .value { font-size: 18px; opacity: .92; }
+    .hint { margin-top: 10px; opacity: .70; font-size: 13px; text-align: center; }
+    .gauge-wrap { display: grid; place-items: center; margin-top: 8px; }
+    svg { overflow: visible; }
+    .big { font-size: 34px; font-weight: 800; letter-spacing: .3px; }
+    .small { font-size: 12px; opacity: .75; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="gauge-wrap">
+      <!-- Speedometer-style gauge -->
+      <svg width="420" height="260" viewBox="0 0 420 260" role="img" aria-label="Counter dial">
+        <!-- Parameters are based on center (210,210) with radius 150 -->
+        <defs>
+          <filter id="softGlow" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="2" result="blur"/>
+            <feMerge>
+              <feMergeNode in="blur"/>
+              <feMergeNode in="SourceGraphic"/>
+            </feMerge>
+          </filter>
+        </defs>
+
+<g id="ticks"></g>
+
+        <!-- Background arc -->
+        <path id="bgArc" d="" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="18" stroke-linecap="round"/>
+
+        <!-- Value arc -->
+        <path id="valArc" d="" fill="none" stroke="rgba(255,255,255,.86)" stroke-width="18" stroke-linecap="round" filter="url(#softGlow)"/>
+
+        <!-- Needle -->
+        <line id="needle" x1="210" y1="210" x2="210" y2="70" stroke="rgba(255,255,255,.85)" stroke-width="3" stroke-linecap="round" />
+        <circle cx="210" cy="210" r="7" fill="rgba(255,255,255,.9)"/>
+        <circle cx="210" cy="210" r="13" fill="rgba(255,255,255,.08)" stroke="rgba(255,255,255,.15)"/>
+
+<line id="threshold" x1="210" y1="210" x2="210" y2="60"
+      stroke="rgba(255,255,255,.45)" stroke-width="4" stroke-linecap="round" />
+
+        <!-- Text -->
+<text x="210" y="165" text-anchor="middle" class="big" id="valueText" fill="white">0.0</text>
+<text x="210" y="190" text-anchor="middle" class="small" id="maxText" fill="white">max 19.5</text>
+      </svg>
+    </div>
+
+<div class="row">
+  <button id="addBtn">+ 1.5</button>
+  <button id="subBtn">- 1.5</button>
+  <button id="resetBtn">Reset</button>
+  <div class="value" id="status"></div>
+</div>
+
+<script>
+  // --- Core settings ---
+  const STEP = 1.5;
+  const MAX  = 19.5;
+  const SAVE_KEY = "dialCounterValue_v1";
+
+  // Dial angles (speedometer-ish): 210° down-left to 330° down-right (clockwise)
+  const START_DEG = 210;
+  const END_DEG   = 330;
+
+  // Load saved value
+  let value = (() => {
+    const raw = localStorage.getItem(SAVE_KEY);
+    const n = raw === null ? 0 : Number(raw);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(MAX, n));
+  })();
+
+  // Animated display value
+  let displayValue = value;
+  let animId = null;
+
+  const bgArc     = document.getElementById("bgArc");
+  const valArc    = document.getElementById("valArc");
+  const needle    = document.getElementById("needle");
+  const valueText = document.getElementById("valueText");
+  const status    = document.getElementById("status");
+  const thresh    = document.getElementById("threshold");
+
+  function save() {
+    localStorage.setItem(SAVE_KEY, String(value));
+  }
+
+function buildTicks() {
+  const g = document.getElementById("ticks");
+
+  // Clear any existing ticks/labels
+  while (g.firstChild) g.removeChild(g.firstChild);
+
+  const cx = 210, cy = 210;
+
+  // Tick geometry
+  const rInner = 132;
+  const rOuter = 170;
+
+  // Label geometry (push labels a bit further out)
+  const rLabel = 190;
+
+  const steps = Math.round(MAX / STEP); // 19.5/1.5 = 13
+
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const angle = lerp(START_DEG, END_DEG, t);
+    const a = degToRad(angle);
+
+    // Ticks (longer every other one for readability)
+    const isLong = (i % 2 === 0);
+    const ri = isLong ? (rInner - 6) : rInner;
+    const ro = isLong ? (rOuter + 2) : rOuter;
+
+    const x1 = cx + ri * Math.cos(a);
+    const y1 = cy + ri * Math.sin(a);
+    const x2 = cx + ro * Math.cos(a);
+    const y2 = cy + ro * Math.sin(a);
+
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    line.setAttribute("x1", x1.toFixed(3));
+    line.setAttribute("y1", y1.toFixed(3));
+    line.setAttribute("x2", x2.toFixed(3));
+    line.setAttribute("y2", y2.toFixed(3));
+    line.setAttribute("stroke", "rgba(255,255,255,.28)");
+    line.setAttribute("stroke-width", isLong ? "3" : "2");
+    line.setAttribute("stroke-linecap", "round");
+    g.appendChild(line);
+
+    // Labels: 0.0, 1.5, 3.0, ... 19.5
+    const labelValue = (i * STEP).toFixed(1);
+
+    const lx = cx + rLabel * Math.cos(a);
+    const ly = cy + rLabel * Math.sin(a);
+
+    const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    text.setAttribute("x", lx.toFixed(3));
+    text.setAttribute("y", ly.toFixed(3));
+    text.setAttribute("text-anchor", "middle");
+    text.setAttribute("dominant-baseline", "middle");
+    text.setAttribute("fill", "rgba(255,255,255,.75)");
+    text.setAttribute("font-size", "11");
+    text.setAttribute("font-weight", "600");
+
+    // Keep labels upright (don’t rotate with the arc)
+    text.textContent = labelValue;
+
+    g.appendChild(text);
+  }
+}
+
+  document.getElementById("addBtn").addEventListener("click", () => {
+    value = Math.min(MAX, value + STEP);
+    save();
+    render();
+  });
+
+document.getElementById("subBtn").addEventListener("click", () => {
+  value = Math.max(0, value - STEP);
+  save();
+  render();
+});
+
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    value = 0;
+    save();
+    render();
+  });
+
+  function degToRad(deg) { return (deg * Math.PI) / 180; }
+
+  // SVG arc path from angle a0 to a1 (clockwise)
+  function arcPath(cx, cy, r, a0Deg, a1Deg) {
+    const a0 = degToRad(a0Deg);
+    const a1 = degToRad(a1Deg);
+
+    const x0 = cx + r * Math.cos(a0);
+    const y0 = cy + r * Math.sin(a0);
+    const x1 = cx + r * Math.cos(a1);
+    const y1 = cy + r * Math.sin(a1);
+
+    // Handle wraparound so largeArc is correct
+    let delta = a1Deg - a0Deg;
+    while (delta < 0) delta += 360;
+    while (delta >= 360) delta -= 360;
+
+    const largeArc = delta > 180 ? 1 : 0;
+    const sweep = 1; // clockwise
+
+    return `M ${x0.toFixed(3)} ${y0.toFixed(3)} A ${r} ${r} 0 ${largeArc} ${sweep} ${x1.toFixed(3)} ${y1.toFixed(3)}`;
+  }
+
+  function lerp(a, b, t) { return a + (b - a) * t; }
+
+  // Draw the dial at a given value v (0..MAX)
+  function draw(v) {
+    // Clamp defensively
+    v = Math.max(0, Math.min(MAX, v));
+
+    valueText.textContent = v.toFixed(1);
+
+    const t = MAX === 0 ? 0 : (v / MAX);
+    const angle = lerp(START_DEG, END_DEG, t);
+
+    // Arcs
+    bgArc.setAttribute("d", arcPath(210, 210, 150, START_DEG, END_DEG));
+    valArc.setAttribute("d", arcPath(210, 210, 150, START_DEG, angle));
+
+    // Needle
+    const cx = 210, cy = 210, r = 140;
+    const a = degToRad(angle);
+    const x2 = cx + r * Math.cos(a);
+    const y2 = cy + r * Math.sin(a);
+    needle.setAttribute("x1", cx);
+    needle.setAttribute("y1", cy);
+    needle.setAttribute("x2", x2.toFixed(3));
+    needle.setAttribute("y2", y2.toFixed(3));
+
+    status.textContent = v >= MAX ? "Reached max" : "";
+
+    // Threshold marker at 12.0
+    const thresholdValue = 12.0;
+    const tThresh = MAX === 0 ? 0 : (thresholdValue / MAX);
+    const threshAngle = lerp(START_DEG, END_DEG, tThresh);
+
+    const rInner = 135;
+    const rOuter = 165;
+
+    const aT = degToRad(threshAngle);
+    const tx1 = cx + rInner * Math.cos(aT);
+    const ty1 = cy + rInner * Math.sin(aT);
+    const tx2 = cx + rOuter * Math.cos(aT);
+    const ty2 = cy + rOuter * Math.sin(aT);
+
+    thresh.setAttribute("x1", tx1.toFixed(3));
+    thresh.setAttribute("y1", ty1.toFixed(3));
+    thresh.setAttribute("x2", tx2.toFixed(3));
+    thresh.setAttribute("y2", ty2.toFixed(3));
+  }
+
+  // Animate displayValue toward value
+  function render() {
+    if (animId !== null) cancelAnimationFrame(animId);
+
+    const start = displayValue;
+    const end = value;
+    const duration = 320; // ms
+    const t0 = performance.now();
+
+function easeOutBack(x) {
+  // Bigger s = more overshoot. Try 1.2 to 2.0
+  const s = 1.6;
+  return 1 + (s + 1) * Math.pow(x - 1, 3) + s * Math.pow(x - 1, 2);
+}
+
+    function step(now) {
+      const p = Math.min(1, (now - t0) / duration);
+const e = easeOutBack(p);
+
+
+      displayValue = start + (end - start) * e;
+      draw(displayValue);
+
+      if (p < 1) {
+        animId = requestAnimationFrame(step);
+      } else {
+        displayValue = end;
+        draw(displayValue);
+        animId = null;
+      }
+    }
+
+    animId = requestAnimationFrame(step);
+  }
+
+buildTicks();
+render();
+</script>
+
+</body>
+</html>
